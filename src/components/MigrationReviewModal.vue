@@ -40,6 +40,24 @@ function confirmCurrent() {
     },
   ])
 }
+
+/** 在 _ - / 後面插入換行機會，長識別字串才不會撐出卡片。 */
+function titleSegments(title: string): { text: string; breakAfter: boolean }[] {
+  const parts = title.split(/([_\-/])/)
+  const segments: { text: string; breakAfter: boolean }[] = []
+  for (const part of parts) {
+    if (!part) continue
+    const isDelimiter = part === '_' || part === '-' || part === '/'
+    const last = segments.at(-1)
+    if (isDelimiter && last) {
+      last.text += part
+      last.breakAfter = true
+      continue
+    }
+    segments.push({ text: part, breakAfter: false })
+  }
+  return segments
+}
 </script>
 
 <template>
@@ -52,7 +70,11 @@ function confirmCurrent() {
         </header>
 
         <div class="card" aria-live="polite">
-          <p class="task-title">{{ current.task.title }}</p>
+          <p class="task-title">
+            <template v-for="(segment, index) in titleSegments(current.task.title)" :key="index">
+              {{ segment.text }}<wbr v-if="segment.breakAfter" />
+            </template>
+          </p>
           <p class="task-meta">
             原排程 {{ formatShortDate(current.overdueFrom) }}
             <span v-if="current.daysOverdue > 1" class="overdue">
@@ -102,6 +124,7 @@ function confirmCurrent() {
   box-shadow: $shadow-lg;
   width: 100%;
   max-width: 420px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -129,12 +152,16 @@ function confirmCurrent() {
   border: 1px solid $border;
   border-radius: $radius-sm;
   background: $bg;
+  min-width: 0;
 }
 
 .task-title {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.45;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .task-meta {
