@@ -14,12 +14,12 @@ export interface HydratedPomodoro {
 }
 
 export const POMODORO_PRESETS = [
-  { id: "focus", label: "專注", minutes: 30 },
+  { id: "focus", label: "專注", minutes: 40 },
   { id: "short", label: "短休", minutes: 5 },
   { id: "long", label: "長休", minutes: 15 },
 ] as const;
 
-export const DEFAULT_DURATION_MS = 30 * 60 * 1000;
+export const DEFAULT_DURATION_MS = 40 * 60 * 1000;
 const MIN_DURATION_MS = 60 * 1000;
 const MAX_DURATION_MS = 60 * 60 * 1000;
 /** 關閉分頁後回來，超過這段時間就不再補響，只留下時間到的狀態 */
@@ -35,7 +35,7 @@ export function defaultPomodoroSnapshot(): PomodoroSnapshot {
 }
 
 export function clampMinutes(minutes: number): number {
-  if (!Number.isFinite(minutes)) return 30;
+  if (!Number.isFinite(minutes)) return 40;
   return Math.min(60, Math.max(1, Math.round(minutes)));
 }
 

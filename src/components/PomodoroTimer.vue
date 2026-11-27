@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import AppIcon from '@/components/AppIcon.vue'
+import { moveItemById, useSimpleReorderDrag } from '@/composables/useReorderDrag'
 import {
   clampMinutes,
   defaultPomodoroSnapshot,
@@ -24,7 +26,16 @@ import {
   unlockPomodoroAudio,
   type NotifyPermission,
 } from '@/utils/pomodoroAlarm'
-import { loadFromStorage, POMODORO_STATE_KEY, saveToStorage } from '@/utils/storage'
+import {
+  addPomodoroTodo,
+  POMODORO_TODO_LIMIT,
+  POMODORO_TODO_TEXT_MAX,
+  removePomodoroTodo,
+  sanitizeTodos,
+  togglePomodoroTodo,
+  type PomodoroTodo,
+} from '@/utils/pomodoroTodos'
+import { loadFromStorage, POMODORO_STATE_KEY, POMODORO_TODOS_KEY, saveToStorage } from '@/utils/storage'
 
 interface Tick {
   x1: number
@@ -132,6 +143,60 @@ function snapshot(): PomodoroSnapshot {
 function persist() {
   saveToStorage(POMODORO_STATE_KEY, snapshot())
 }
+
+const todos = ref<PomodoroTodo[]>([])
+const todoDraft = ref('')
+const todosFull = computed(() => todos.value.length >= POMODORO_TODO_LIMIT)
+
+function persistTodos() {
+  saveToStorage(POMODORO_TODOS_KEY, todos.value)
+}
+
+function createTodoId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `todo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function submitTodo() {
+  const next = addPomodoroTodo(todos.value, todoDraft.value, createTodoId())
+  if (next === todos.value) return
+  todoDraft.value = ''
+  todos.value = next
+  persistTodos()
+}
+
+function toggleTodo(id: string) {
+  const next = togglePomodoroTodo(todos.value, id)
+  if (next === todos.value) return
+  todos.value = next
+  persistTodos()
+}
+
+function removeTodo(id: string) {
+  const next = removePomodoroTodo(todos.value, id)
+  if (next === todos.value) return
+  todos.value = next
+  persistTodos()
+}
+
+const {
+  draggingId: todoDraggingId,
+  dragOverId: todoDragOverId,
+  onDragStart: onTodoDragStart,
+  onDragOver: onTodoDragOver,
+  onDrop: onTodoDrop,
+  onDragEnd: onTodoDragEnd,
+} = useSimpleReorderDrag(
+  () => todos.value,
+  (fromId, toId) => {
+    const next = moveItemById(todos.value, fromId, toId)
+    if (!next) return
+    todos.value = next
+    persistTodos()
+  },
+)
 
 function applySnapshot(next: PomodoroSnapshot) {
   durationMs.value = next.durationMs
@@ -343,6 +408,201 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && open.value) open.value = false
 }
 
+const PANEL_EDGE = 8
+const PANEL_MIN_WIDTH = 280
+const PANEL_MAX_WIDTH = 720
+const PANEL_MIN_HEIGHT = 420
+const PANEL_MAX_HEIGHT = 900
+const PANEL_DEFAULT_WIDTH = 304
+const PANEL_DEFAULT_HEIGHT = 640
+const PANEL_ANCHOR_RIGHT = 16
+const PANEL_ANCHOR_BOTTOM = 188
+const RESIZE_THRESHOLD = 4
+
+type PanelResizeMode = 'left' | 'right' | 'top' | 'bottom' | 'top-left'
+
+interface PanelFrame {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+const resizing = ref(false)
+const frame = ref<PanelFrame>({
+  x: PANEL_EDGE,
+  y: PANEL_EDGE,
+  width: PANEL_DEFAULT_WIDTH,
+  height: PANEL_DEFAULT_HEIGHT,
+})
+let resizeSession: {
+  pointerId: number
+  mode: PanelResizeMode
+  startX: number
+  startY: number
+  originX: number
+  originY: number
+  originWidth: number
+  originHeight: number
+  moved: boolean
+} | null = null
+
+const panelStyle = computed(() => ({
+  left: `${frame.value.x}px`,
+  top: `${frame.value.y}px`,
+  width: `${frame.value.width}px`,
+  height: `${frame.value.height}px`,
+}))
+
+function maxPanelWidth() {
+  return Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, window.innerWidth - PANEL_EDGE * 2))
+}
+
+function clampPanelWidth(width: number) {
+  return Math.round(Math.min(maxPanelWidth(), Math.max(PANEL_MIN_WIDTH, width)))
+}
+
+function maxPanelHeight() {
+  return Math.max(PANEL_MIN_HEIGHT, Math.min(PANEL_MAX_HEIGHT, window.innerHeight - PANEL_EDGE * 2))
+}
+
+function clampPanelHeight(height: number) {
+  return Math.round(Math.min(maxPanelHeight(), Math.max(PANEL_MIN_HEIGHT, height)))
+}
+
+function clampPanelFrame(next: PanelFrame): PanelFrame {
+  const width = clampPanelWidth(next.width)
+  const height = clampPanelHeight(next.height)
+  return {
+    width,
+    height,
+    x: Math.round(
+      Math.min(Math.max(PANEL_EDGE, next.x), Math.max(PANEL_EDGE, window.innerWidth - width - PANEL_EDGE)),
+    ),
+    y: Math.round(
+      Math.min(Math.max(PANEL_EDGE, next.y), Math.max(PANEL_EDGE, window.innerHeight - height - PANEL_EDGE)),
+    ),
+  }
+}
+
+function placePanelFrame() {
+  const width = clampPanelWidth(PANEL_DEFAULT_WIDTH)
+  const available = window.innerHeight - PANEL_ANCHOR_BOTTOM - PANEL_EDGE
+  const height = clampPanelHeight(Math.min(PANEL_DEFAULT_HEIGHT, Math.max(PANEL_MIN_HEIGHT, available)))
+  frame.value = clampPanelFrame({
+    width,
+    height,
+    x: window.innerWidth - width - PANEL_ANCHOR_RIGHT,
+    y: window.innerHeight - height - PANEL_ANCHOR_BOTTOM,
+  })
+}
+
+function beginPanelResize(event: PointerEvent, mode: PanelResizeMode) {
+  if (event.button !== 0) return
+  const handle = event.currentTarget
+  if (handle instanceof HTMLElement) {
+    try {
+      handle.setPointerCapture(event.pointerId)
+    } catch {
+      // 指標已被釋放時，後續移動仍會跟著視窗事件走
+    }
+  }
+  resizeSession = {
+    pointerId: event.pointerId,
+    mode,
+    startX: event.clientX,
+    startY: event.clientY,
+    originX: frame.value.x,
+    originY: frame.value.y,
+    originWidth: frame.value.width,
+    originHeight: frame.value.height,
+    moved: false,
+  }
+}
+
+function onPanelResizeMove(event: PointerEvent) {
+  if (!resizeSession || event.pointerId !== resizeSession.pointerId) return
+  const dx = event.clientX - resizeSession.startX
+  const dy = event.clientY - resizeSession.startY
+  if (!resizeSession.moved && Math.hypot(dx, dy) < RESIZE_THRESHOLD) return
+  resizeSession.moved = true
+  resizing.value = true
+  const origin = resizeSession
+  if (origin.mode === 'right') {
+    frame.value = clampPanelFrame({
+      x: origin.originX,
+      y: origin.originY,
+      width: origin.originWidth + dx,
+      height: origin.originHeight,
+    })
+    return
+  }
+  if (origin.mode === 'left') {
+    const width = clampPanelWidth(origin.originWidth - dx)
+    frame.value = clampPanelFrame({
+      x: origin.originX + origin.originWidth - width,
+      y: origin.originY,
+      width,
+      height: origin.originHeight,
+    })
+    return
+  }
+  if (origin.mode === 'bottom') {
+    const height = Math.min(
+      clampPanelHeight(origin.originHeight + dy),
+      Math.max(PANEL_MIN_HEIGHT, window.innerHeight - PANEL_EDGE - origin.originY),
+    )
+    frame.value = clampPanelFrame({
+      x: origin.originX,
+      y: origin.originY,
+      width: origin.originWidth,
+      height,
+    })
+    return
+  }
+  if (origin.mode === 'top') {
+    const bottom = origin.originY + origin.originHeight
+    const height = Math.min(
+      clampPanelHeight(origin.originHeight - dy),
+      Math.max(PANEL_MIN_HEIGHT, bottom - PANEL_EDGE),
+    )
+    frame.value = clampPanelFrame({
+      x: origin.originX,
+      y: bottom - height,
+      width: origin.originWidth,
+      height,
+    })
+    return
+  }
+  const right = origin.originX + origin.originWidth
+  const bottom = origin.originY + origin.originHeight
+  const width = Math.min(
+    clampPanelWidth(origin.originWidth - dx),
+    Math.max(PANEL_MIN_WIDTH, right - PANEL_EDGE),
+  )
+  const height = Math.min(
+    clampPanelHeight(origin.originHeight - dy),
+    Math.max(PANEL_MIN_HEIGHT, bottom - PANEL_EDGE),
+  )
+  frame.value = clampPanelFrame({
+    x: right - width,
+    y: bottom - height,
+    width,
+    height,
+  })
+}
+
+function onPanelResizeEnd(event: PointerEvent) {
+  if (!resizeSession || event.pointerId !== resizeSession.pointerId) return
+  onPanelResizeMove(event)
+  resizeSession = null
+  resizing.value = false
+}
+
+function onPanelWindowResize() {
+  frame.value = clampPanelFrame(frame.value)
+}
+
 onMounted(() => {
   const saved = loadFromStorage<unknown>(POMODORO_STATE_KEY, null)
   if (saved) {
@@ -355,10 +615,16 @@ onMounted(() => {
       armAlarm()
     }
   }
+  const savedTodos = loadFromStorage<unknown>(POMODORO_TODOS_KEY, [])
+  const loadedTodos = sanitizeTodos(savedTodos)
+  todos.value = loadedTodos
+  if (JSON.stringify(savedTodos) !== JSON.stringify(loadedTodos)) persistTodos()
   notifyPermission.value = readNotificationPermission()
   uiTimer = setInterval(syncTick, 200)
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onPanelWindowResize)
+  placePanelFrame()
 })
 
 onUnmounted(() => {
@@ -367,6 +633,8 @@ onUnmounted(() => {
   if (uiTimer) clearInterval(uiTimer)
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onPanelWindowResize)
+  resizeSession = null
 })
 </script>
 
@@ -417,10 +685,62 @@ onUnmounted(() => {
       <aside
         v-if="open"
         class="panel"
+        :class="{ 'is-resizing': resizing }"
+        :style="panelStyle"
         role="dialog"
         aria-label="番茄鐘"
         @pointerdown="unlockPomodoroAudio"
       >
+        <div
+          class="resize resize-left"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="調整寬度"
+          @pointerdown="beginPanelResize($event, 'left')"
+          @pointermove="onPanelResizeMove"
+          @pointerup="onPanelResizeEnd"
+          @pointercancel="onPanelResizeEnd"
+        />
+        <div
+          class="resize resize-right"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="調整寬度"
+          @pointerdown="beginPanelResize($event, 'right')"
+          @pointermove="onPanelResizeMove"
+          @pointerup="onPanelResizeEnd"
+          @pointercancel="onPanelResizeEnd"
+        />
+        <div
+          class="resize resize-top"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="調整高度"
+          @pointerdown="beginPanelResize($event, 'top')"
+          @pointermove="onPanelResizeMove"
+          @pointerup="onPanelResizeEnd"
+          @pointercancel="onPanelResizeEnd"
+        />
+        <div
+          class="resize resize-bottom"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="調整高度"
+          @pointerdown="beginPanelResize($event, 'bottom')"
+          @pointermove="onPanelResizeMove"
+          @pointerup="onPanelResizeEnd"
+          @pointercancel="onPanelResizeEnd"
+        />
+        <div
+          class="resize resize-top-left"
+          role="separator"
+          aria-label="調整大小"
+          @pointerdown="beginPanelResize($event, 'top-left')"
+          @pointermove="onPanelResizeMove"
+          @pointerup="onPanelResizeEnd"
+          @pointercancel="onPanelResizeEnd"
+        />
+        <div class="panel-body">
         <div class="clock-case">
           <span class="brand">番茄.</span>
           <button
@@ -500,6 +820,65 @@ onUnmounted(() => {
 
         <button type="button" class="reset" @click="reset">重設</button>
 
+        <section class="todos" aria-label="待辦">
+          <h2 class="todos-title">待辦</h2>
+          <ul v-if="todos.length" class="todo-list">
+            <li
+              v-for="item in todos"
+              :key="item.id"
+              class="todo-item"
+              :class="{
+                'is-dragging': todoDraggingId === item.id,
+                'is-drag-over': todoDragOverId === item.id,
+              }"
+              @dragover="onTodoDragOver($event, item.id)"
+              @drop="onTodoDrop($event, item.id)"
+            >
+              <span
+                class="todo-grip"
+                draggable="true"
+                aria-label="拖曳排序"
+                @dragstart="onTodoDragStart($event, item.id)"
+                @dragend="onTodoDragEnd"
+              >
+                <AppIcon name="grip-vertical" size="sm" />
+              </span>
+              <label class="todo-check">
+                <input
+                  type="checkbox"
+                  :checked="item.done"
+                  @change="toggleTodo(item.id)"
+                />
+                <span class="todo-text" :class="{ 'is-done': item.done }">{{ item.text }}</span>
+              </label>
+              <button
+                type="button"
+                class="todo-delete"
+                :aria-label="`刪除待辦：${item.text}`"
+                @click="removeTodo(item.id)"
+              >
+                ×
+              </button>
+            </li>
+          </ul>
+          <p v-else class="todo-note">還沒有待辦</p>
+          <form class="todo-form" @submit.prevent="submitTodo">
+            <input
+              v-model="todoDraft"
+              class="todo-input"
+              type="text"
+              :maxlength="POMODORO_TODO_TEXT_MAX"
+              placeholder="加上待辦"
+              :disabled="todosFull"
+              aria-label="新待辦"
+            />
+            <button type="submit" class="todo-add" :disabled="todosFull || !todoDraft.trim()">
+              加入
+            </button>
+          </form>
+          <p v-if="todosFull" class="todo-note">最多 {{ POMODORO_TODO_LIMIT }} 項</p>
+        </section>
+
         <p v-if="notifyPermission === 'default'" class="hint">
           開始後會詢問通知權限，時間到可跳出 Windows 提醒
         </p>
@@ -509,6 +888,7 @@ onUnmounted(() => {
         <p v-else-if="notifyPermission === 'unsupported'" class="hint is-warn">
           這個瀏覽器沒有系統通知，時間到會響鈴
         </p>
+        </div>
       </aside>
     </Transition>
   </Teleport>
@@ -618,12 +998,10 @@ onUnmounted(() => {
 .panel {
   position: fixed;
   z-index: 41;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: calc(188px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
   opacity: 1;
-  width: min(304px, calc(100vw - 24px));
-  max-height: calc(100dvh - 176px);
-  overflow: auto;
+  overflow: hidden;
   padding: 16px 16px 12px;
   border-radius: 28px;
   background: #f6f3ec;
@@ -634,9 +1012,122 @@ onUnmounted(() => {
   transform-origin: right bottom;
 }
 
+.panel.is-resizing {
+  user-select: none;
+}
+
+.panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.resize {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+
+  &::before {
+    content: '';
+    position: absolute;
+    border-radius: 2px;
+    background: rgba(47, 158, 79, 0.35);
+    opacity: 0;
+  }
+
+  &:hover::before {
+    opacity: 1;
+  }
+}
+
+.resize-left,
+.resize-right {
+  top: 18px;
+  bottom: 18px;
+  width: 10px;
+  cursor: ew-resize;
+
+  &::before {
+    top: 50%;
+    width: 3px;
+    height: 28px;
+    margin-top: -14px;
+  }
+}
+
+.resize-left {
+  left: 0;
+
+  &::before {
+    left: 3px;
+  }
+}
+
+.resize-right {
+  right: 0;
+
+  &::before {
+    right: 3px;
+  }
+}
+
+.resize-top,
+.resize-bottom {
+  left: 18px;
+  right: 18px;
+  height: 10px;
+  cursor: ns-resize;
+
+  &::before {
+    left: 50%;
+    width: 28px;
+    height: 3px;
+    margin-left: -14px;
+  }
+}
+
+.resize-top {
+  top: 0;
+
+  &::before {
+    top: 3px;
+  }
+}
+
+.resize-bottom {
+  bottom: 0;
+
+  &::before {
+    bottom: 3px;
+  }
+}
+
+.resize-top-left {
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+
+  &::before {
+    top: 4px;
+    left: 4px;
+    width: 8px;
+    height: 8px;
+    background: transparent;
+    border-top: 2px solid rgba(47, 158, 79, 0.55);
+    border-left: 2px solid rgba(47, 158, 79, 0.55);
+    border-radius: 6px 0 0 0;
+    opacity: 1;
+  }
+}
+
 .clock-case {
   position: relative;
-  width: max(180px, min(100%, calc(100dvh - 360px)));
+  width: min(100%, 272px);
   margin-inline: auto;
   aspect-ratio: 1;
   border-radius: 18%;
@@ -727,6 +1218,10 @@ onUnmounted(() => {
 .preset:focus-visible,
 .fab:focus-visible,
 .reset:focus-visible,
+.todo-input:focus-visible,
+.todo-add:focus-visible,
+.todo-delete:focus-visible,
+.todo-grip:focus-visible,
 .silence:focus-visible,
 .silence-panel:focus-visible {
   outline: 2px solid #2f9e4f;
@@ -859,6 +1354,147 @@ onUnmounted(() => {
   padding: 4px 0 0;
   color: #7b847e;
   font-size: 12px;
+}
+
+.todos {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e4ebe4;
+}
+
+.todos-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #3d5346;
+}
+
+.todo-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow: auto;
+}
+
+.todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.todo-item.is-dragging {
+  opacity: 0.45;
+}
+
+.todo-item.is-drag-over {
+  box-shadow: inset 0 -2px 0 #2f9e4f;
+}
+
+.todo-grip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: #8a948e;
+  line-height: 1;
+  cursor: grab;
+  user-select: none;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.todo-check {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  color: #243028;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.todo-check input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: #2f9e4f;
+}
+
+.todo-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.todo-text.is-done {
+  color: #8a948e;
+  text-decoration: line-through;
+}
+
+.todo-delete {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: #8a948e;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.todo-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.todo-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid #d5e4d6;
+  border-radius: 999px;
+  background: #fff;
+  color: #243028;
+  font-size: 13px;
+}
+
+.todo-input:disabled {
+  background: #f3f4f2;
+}
+
+.todo-add {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: #2f9e4f;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.todo-add:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.todo-note {
+  margin: 6px 0 0;
+  color: #66756c;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .hint {

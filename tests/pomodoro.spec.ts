@@ -27,7 +27,7 @@ function vectorFromTop(degrees: number) {
 
 describe('番茄鐘時間計算', () => {
   it('分鐘會限制在 1 到 60', () => {
-    expect(clampMinutes(Number.NaN)).toBe(25)
+    expect(clampMinutes(Number.NaN)).toBe(40)
     expect(clampMinutes(0)).toBe(1)
     expect(clampMinutes(24.4)).toBe(24)
     expect(clampMinutes(80)).toBe(60)
@@ -86,10 +86,10 @@ describe('番茄鐘時間計算', () => {
 })
 
 describe('番茄鐘狀態還原', () => {
-  it('壞掉的存檔回到預設 25 分鐘', () => {
+  it('壞掉的存檔回到預設 40 分鐘', () => {
     expect(hydratePomodoro(null).snapshot).toMatchObject({
-      durationMs: 1_500_000,
-      remainingMs: 1_500_000,
+      durationMs: 2_400_000,
+      remainingMs: 2_400_000,
       endsAt: null,
       phase: 'idle',
     })
