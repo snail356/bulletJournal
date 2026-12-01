@@ -26,7 +26,20 @@ export function sanitizeTodos(raw: unknown): PomodoroTodo[] {
     todos.push({ id, text, done: item.done === true });
     if (todos.length >= POMODORO_TODO_LIMIT) break;
   }
-  return todos;
+  return orderPomodoroTodos(todos);
+}
+
+/** 未完成在前、已完成在後，兩邊各自維持原本順序。 */
+export function orderPomodoroTodos(list: PomodoroTodo[]): PomodoroTodo[] {
+  const open: PomodoroTodo[] = [];
+  const done: PomodoroTodo[] = [];
+  for (const item of list) {
+    if (item.done) done.push(item);
+    else open.push(item);
+  }
+  const ordered = [...open, ...done];
+  const unchanged = ordered.every((item, index) => item === list[index]);
+  return unchanged ? list : ordered;
 }
 
 export function addPomodoroTodo(
@@ -38,7 +51,22 @@ export function addPomodoroTodo(
   const nextId = id.trim();
   if (!trimmed || !nextId || list.length >= POMODORO_TODO_LIMIT) return list;
   if (list.some((item) => item.id === nextId)) return list;
-  return [...list, { id: nextId, text: trimmed, done: false }];
+  const item: PomodoroTodo = { id: nextId, text: trimmed, done: false };
+  const firstDone = list.findIndex((entry) => entry.done);
+  if (firstDone < 0) return [...list, item];
+  return [...list.slice(0, firstDone), item, ...list.slice(firstDone)];
+}
+
+export function updatePomodoroTodo(
+  list: PomodoroTodo[],
+  id: string,
+  text: string,
+): PomodoroTodo[] {
+  const trimmed = text.trim().slice(0, POMODORO_TODO_TEXT_MAX);
+  if (!trimmed) return list;
+  const index = list.findIndex((item) => item.id === id);
+  if (index < 0 || list[index].text === trimmed) return list;
+  return list.map((item) => (item.id === id ? { ...item, text: trimmed } : item));
 }
 
 export function togglePomodoroTodo(
@@ -47,9 +75,13 @@ export function togglePomodoroTodo(
 ): PomodoroTodo[] {
   const index = list.findIndex((item) => item.id === id);
   if (index < 0) return list;
-  return list.map((item) =>
-    item.id === id ? { ...item, done: !item.done } : item,
-  );
+  const current = list[index];
+  const next = { ...current, done: !current.done };
+  const rest = list.filter((item) => item.id !== id);
+  if (next.done) return [...rest, next];
+  const firstDone = rest.findIndex((item) => item.done);
+  if (firstDone < 0) return [...rest, next];
+  return [...rest.slice(0, firstDone), next, ...rest.slice(firstDone)];
 }
 
 export function removePomodoroTodo(

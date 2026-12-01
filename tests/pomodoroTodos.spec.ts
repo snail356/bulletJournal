@@ -6,6 +6,7 @@ import {
   removePomodoroTodo,
   sanitizeTodos,
   togglePomodoroTodo,
+  updatePomodoroTodo,
   type PomodoroTodo,
 } from '@/utils/pomodoroTodos'
 
@@ -23,7 +24,8 @@ describe('番茄鐘待辦', () => {
   it('新增時去掉前後空白，並截斷過長文字', () => {
     const next = addPomodoroTodo(sample, `  ${'整'.repeat(POMODORO_TODO_TEXT_MAX + 5)}  `, 'c')
     expect(next).toHaveLength(3)
-    expect(next[2]).toEqual({
+    expect(next.map((item) => item.id)).toEqual(['a', 'c', 'b'])
+    expect(next[1]).toEqual({
       id: 'c',
       text: '整'.repeat(POMODORO_TODO_TEXT_MAX),
       done: false,
@@ -42,11 +44,32 @@ describe('番茄鐘待辦', () => {
     expect(addPomodoroTodo(sample, '沒有編號', '  ')).toBe(sample)
   })
 
-  it('切換完成狀態只改目標項目', () => {
-    const next = togglePomodoroTodo(sample, 'a')
-    expect(next[0]).toEqual({ id: 'a', text: '寫註解', done: true })
-    expect(next[1]).toBe(sample[1])
+  it('完成後排到最後，取消完成則回到未完成區最後一項', () => {
+    const done = togglePomodoroTodo(sample, 'a')
+    expect(done.map((item) => item.id)).toEqual(['b', 'a'])
+    expect(done[1]).toEqual({ id: 'a', text: '寫註解', done: true })
+    expect(done[0]).toBe(sample[1])
+
+    const reopened = togglePomodoroTodo(done, 'a')
+    expect(reopened.map((item) => ({ id: item.id, done: item.done }))).toEqual([
+      { id: 'a', done: false },
+      { id: 'b', done: true },
+    ])
+    const back = togglePomodoroTodo(reopened, 'b')
+    expect(back.map((item) => ({ id: item.id, done: item.done }))).toEqual([
+      { id: 'a', done: false },
+      { id: 'b', done: false },
+    ])
     expect(togglePomodoroTodo(sample, 'missing')).toBe(sample)
+  })
+
+  it('可以修改內容，空白或相同內容不更動', () => {
+    const next = updatePomodoroTodo(sample, 'a', '  改寫註解  ')
+    expect(next[0]).toEqual({ id: 'a', text: '改寫註解', done: false })
+    expect(next[1]).toBe(sample[1])
+    expect(updatePomodoroTodo(sample, 'a', '   ')).toBe(sample)
+    expect(updatePomodoroTodo(sample, 'a', '寫註解')).toBe(sample)
+    expect(updatePomodoroTodo(sample, 'missing', '沒有')).toBe(sample)
   })
 
   it('刪除不存在的項目時維持原清單', () => {
@@ -67,8 +90,8 @@ describe('番茄鐘待辦', () => {
       null,
     ])
     expect(cleaned).toEqual([
-      { id: 'a', text: '第一件', done: true },
       { id: 'd', text: '長'.repeat(POMODORO_TODO_TEXT_MAX), done: false },
+      { id: 'a', text: '第一件', done: true },
     ])
   })
 

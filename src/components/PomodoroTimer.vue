@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
-import { moveItemById, useSimpleReorderDrag } from '@/composables/useReorderDrag'
+import { moveItemById, useReorderDrag } from '@/composables/useReorderDrag'
 import {
   clampMinutes,
   defaultPomodoroSnapshot,
@@ -33,8 +33,21 @@ import {
   removePomodoroTodo,
   sanitizeTodos,
   togglePomodoroTodo,
+  updatePomodoroTodo,
   type PomodoroTodo,
 } from '@/utils/pomodoroTodos'
+import {
+  PANEL_ANCHOR_BOTTOM,
+  PANEL_ANCHOR_RIGHT,
+  PANEL_EDGE,
+  PANEL_MAX_HEIGHT,
+  PANEL_MAX_WIDTH,
+  PANEL_MIN_HEIGHT,
+  PANEL_MIN_WIDTH,
+  defaultPanelFrame,
+  frameAnchoredToCorner,
+  type PanelFrame,
+} from '@/utils/pomodoroPanel'
 import { loadFromStorage, POMODORO_STATE_KEY, POMODORO_TODOS_KEY, saveToStorage } from '@/utils/storage'
 
 interface Tick {
@@ -146,6 +159,8 @@ function persist() {
 
 const todos = ref<PomodoroTodo[]>([])
 const todoDraft = ref('')
+const editingTodoId = ref<string | null>(null)
+const editingTodoText = ref('')
 const todosFull = computed(() => todos.value.length >= POMODORO_TODO_LIMIT)
 
 function persistTodos() {
@@ -175,7 +190,31 @@ function toggleTodo(id: string) {
 }
 
 function removeTodo(id: string) {
+  if (editingTodoId.value === id) cancelEditTodo()
   const next = removePomodoroTodo(todos.value, id)
+  if (next === todos.value) return
+  todos.value = next
+  persistTodos()
+}
+
+function startEditTodo(item: PomodoroTodo) {
+  editingTodoId.value = item.id
+  editingTodoText.value = item.text
+  void nextTick(() => {
+    document.getElementById(`pomodoro-todo-${item.id}`)?.focus()
+  })
+}
+
+function cancelEditTodo() {
+  editingTodoId.value = null
+  editingTodoText.value = ''
+}
+
+function commitEditTodo() {
+  const id = editingTodoId.value
+  if (!id) return
+  const next = updatePomodoroTodo(todos.value, id, editingTodoText.value)
+  cancelEditTodo()
   if (next === todos.value) return
   todos.value = next
   persistTodos()
@@ -188,8 +227,8 @@ const {
   onDragOver: onTodoDragOver,
   onDrop: onTodoDrop,
   onDragEnd: onTodoDragEnd,
-} = useSimpleReorderDrag(
-  () => todos.value,
+} = useReorderDrag(
+  () => todos.value.map((item) => ({ ...item, completed: item.done })),
   (fromId, toId) => {
     const next = moveItemById(todos.value, fromId, toId)
     if (!next) return
@@ -401,6 +440,7 @@ function onDialKeydown(event: KeyboardEvent) {
 
 function onFabClick() {
   unlockPomodoroAudio()
+  if (!open.value && !panelUserSized) placePanelFrame()
   open.value = !open.value
 }
 
@@ -408,33 +448,15 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && open.value) open.value = false
 }
 
-const PANEL_EDGE = 8
-const PANEL_MIN_WIDTH = 280
-const PANEL_MAX_WIDTH = 720
-const PANEL_MIN_HEIGHT = 420
-const PANEL_MAX_HEIGHT = 900
-const PANEL_DEFAULT_WIDTH = 304
-const PANEL_DEFAULT_HEIGHT = 640
-const PANEL_ANCHOR_RIGHT = 16
-const PANEL_ANCHOR_BOTTOM = 188
 const RESIZE_THRESHOLD = 4
 
 type PanelResizeMode = 'left' | 'right' | 'top' | 'bottom' | 'top-left'
 
-interface PanelFrame {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
 const resizing = ref(false)
-const frame = ref<PanelFrame>({
-  x: PANEL_EDGE,
-  y: PANEL_EDGE,
-  width: PANEL_DEFAULT_WIDTH,
-  height: PANEL_DEFAULT_HEIGHT,
-})
+const frame = ref<PanelFrame>(defaultPanelFrame(window.innerWidth, window.innerHeight))
+let panelUserSized = false
+let panelRightGap = PANEL_ANCHOR_RIGHT
+let panelBottomGap = PANEL_ANCHOR_BOTTOM
 let resizeSession: {
   pointerId: number
   mode: PanelResizeMode
@@ -486,15 +508,14 @@ function clampPanelFrame(next: PanelFrame): PanelFrame {
 }
 
 function placePanelFrame() {
-  const width = clampPanelWidth(PANEL_DEFAULT_WIDTH)
-  const available = window.innerHeight - PANEL_ANCHOR_BOTTOM - PANEL_EDGE
-  const height = clampPanelHeight(Math.min(PANEL_DEFAULT_HEIGHT, Math.max(PANEL_MIN_HEIGHT, available)))
-  frame.value = clampPanelFrame({
-    width,
-    height,
-    x: window.innerWidth - width - PANEL_ANCHOR_RIGHT,
-    y: window.innerHeight - height - PANEL_ANCHOR_BOTTOM,
-  })
+  panelRightGap = PANEL_ANCHOR_RIGHT
+  panelBottomGap = PANEL_ANCHOR_BOTTOM
+  frame.value = defaultPanelFrame(window.innerWidth, window.innerHeight)
+}
+
+function rememberPanelAnchor() {
+  panelRightGap = window.innerWidth - (frame.value.x + frame.value.width)
+  panelBottomGap = window.innerHeight - (frame.value.y + frame.value.height)
 }
 
 function beginPanelResize(event: PointerEvent, mode: PanelResizeMode) {
@@ -595,12 +616,27 @@ function onPanelResizeMove(event: PointerEvent) {
 function onPanelResizeEnd(event: PointerEvent) {
   if (!resizeSession || event.pointerId !== resizeSession.pointerId) return
   onPanelResizeMove(event)
+  if (resizeSession.moved) {
+    panelUserSized = true
+    rememberPanelAnchor()
+  }
   resizeSession = null
   resizing.value = false
 }
 
 function onPanelWindowResize() {
-  frame.value = clampPanelFrame(frame.value)
+  if (!panelUserSized) {
+    placePanelFrame()
+    return
+  }
+  frame.value = frameAnchoredToCorner(
+    window.innerWidth,
+    window.innerHeight,
+    frame.value.width,
+    frame.value.height,
+    panelRightGap,
+    panelBottomGap,
+  )
 }
 
 onMounted(() => {
@@ -824,12 +860,13 @@ onUnmounted(() => {
           <h2 class="todos-title">待辦</h2>
           <ul v-if="todos.length" class="todo-list">
             <li
-              v-for="item in todos"
+              v-for="(item, index) in todos"
               :key="item.id"
               class="todo-item"
               :class="{
                 'is-dragging': todoDraggingId === item.id,
                 'is-drag-over': todoDragOverId === item.id,
+                'is-done': item.done,
               }"
               @dragover="onTodoDragOver($event, item.id)"
               @drop="onTodoDrop($event, item.id)"
@@ -847,10 +884,32 @@ onUnmounted(() => {
                 <input
                   type="checkbox"
                   :checked="item.done"
+                  :aria-label="`完成第 ${index + 1} 項`"
                   @change="toggleTodo(item.id)"
                 />
-                <span class="todo-text" :class="{ 'is-done': item.done }">{{ item.text }}</span>
               </label>
+              <span class="todo-index">{{ index + 1 }}.</span>
+              <input
+                v-if="editingTodoId === item.id"
+                :id="`pomodoro-todo-${item.id}`"
+                v-model="editingTodoText"
+                class="todo-edit"
+                type="text"
+                :maxlength="POMODORO_TODO_TEXT_MAX"
+                :aria-label="`編輯第 ${index + 1} 項`"
+                @keydown.enter.prevent="commitEditTodo"
+                @keydown.escape.prevent="cancelEditTodo"
+                @blur="commitEditTodo"
+              />
+              <button
+                v-else
+                type="button"
+                class="todo-text"
+                :class="{ 'is-done': item.done }"
+                @click="startEditTodo(item)"
+              >
+                {{ item.text }}
+              </button>
               <button
                 type="button"
                 class="todo-delete"
@@ -1020,6 +1079,7 @@ onUnmounted(() => {
   display: flex;
   flex: 1;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
 }
@@ -1218,14 +1278,22 @@ onUnmounted(() => {
 .preset:focus-visible,
 .fab:focus-visible,
 .reset:focus-visible,
-.todo-input:focus-visible,
-.todo-add:focus-visible,
 .todo-delete:focus-visible,
 .todo-grip:focus-visible,
 .silence:focus-visible,
 .silence-panel:focus-visible {
   outline: 2px solid #2f9e4f;
   outline-offset: 2px;
+}
+
+.todo-input,
+.todo-edit,
+.todo-text,
+.todo-add {
+  &:focus,
+  &:focus-visible {
+    outline: none;
+  }
 }
 
 .wedge {
@@ -1360,6 +1428,7 @@ onUnmounted(() => {
   display: flex;
   flex: 1;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   margin-top: 12px;
   padding-top: 10px;
@@ -1418,13 +1487,26 @@ onUnmounted(() => {
 
 .todo-check {
   display: flex;
-  flex: 1;
+  flex: none;
   align-items: flex-start;
-  gap: 8px;
   min-width: 0;
   color: #243028;
   font-size: 13px;
   line-height: 1.4;
+}
+
+.todo-index {
+  flex: none;
+  min-width: 1.4em;
+  color: #3d5346;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.todo-item.is-done .todo-index {
+  color: #8a948e;
 }
 
 .todo-check input {
@@ -1436,8 +1518,16 @@ onUnmounted(() => {
 }
 
 .todo-text {
+  flex: 1;
   min-width: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
   overflow-wrap: anywhere;
+  cursor: text;
 }
 
 .todo-text.is-done {
@@ -1454,14 +1544,31 @@ onUnmounted(() => {
   line-height: 1;
 }
 
+.todo-edit {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #243028;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 .todo-form {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
   margin-top: 8px;
 }
 
 .todo-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   padding: 7px 10px;
   border: 1px solid #d5e4d6;
