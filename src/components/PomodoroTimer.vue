@@ -778,7 +778,8 @@ onUnmounted(() => {
         />
         <div class="panel-body">
         <div class="clock-case">
-          <span class="brand">番茄.</span>
+          <span class="brand">番茄鐘
+          </span>
           <button
             type="button"
             class="orange-btn"
