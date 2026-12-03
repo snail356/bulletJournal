@@ -2,10 +2,32 @@ export interface PomodoroTodo {
   id: string;
   text: string;
   done: boolean;
+  /** 任務標籤 id，可為空。 */
+  labelIds: string[];
 }
 
 export const POMODORO_TODO_LIMIT = 30;
 export const POMODORO_TODO_TEXT_MAX = 80;
+export const POMODORO_TODO_LABEL_LIMIT = 20;
+
+export function sanitizeLabelIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const id = item.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+    if (ids.length >= POMODORO_TODO_LABEL_LIMIT) break;
+  }
+  return ids;
+}
+
+function sameLabelIds(left: readonly string[], right: readonly string[]) {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
 
 function isTodo(value: unknown): value is PomodoroTodo {
   if (!value || typeof value !== "object") return false;
@@ -23,7 +45,12 @@ export function sanitizeTodos(raw: unknown): PomodoroTodo[] {
     const text = item.text.trim().slice(0, POMODORO_TODO_TEXT_MAX);
     if (!id || !text || seen.has(id)) continue;
     seen.add(id);
-    todos.push({ id, text, done: item.done === true });
+    todos.push({
+      id,
+      text,
+      done: item.done === true,
+      labelIds: sanitizeLabelIds(item.labelIds),
+    });
     if (todos.length >= POMODORO_TODO_LIMIT) break;
   }
   return orderPomodoroTodos(todos);
@@ -46,12 +73,18 @@ export function addPomodoroTodo(
   list: PomodoroTodo[],
   text: string,
   id: string,
+  labelIds: readonly string[] = [],
 ): PomodoroTodo[] {
   const trimmed = text.trim().slice(0, POMODORO_TODO_TEXT_MAX);
   const nextId = id.trim();
   if (!trimmed || !nextId || list.length >= POMODORO_TODO_LIMIT) return list;
   if (list.some((item) => item.id === nextId)) return list;
-  const item: PomodoroTodo = { id: nextId, text: trimmed, done: false };
+  const item: PomodoroTodo = {
+    id: nextId,
+    text: trimmed,
+    done: false,
+    labelIds: sanitizeLabelIds(labelIds),
+  };
   const firstDone = list.findIndex((entry) => entry.done);
   if (firstDone < 0) return [...list, item];
   return [...list.slice(0, firstDone), item, ...list.slice(firstDone)];
@@ -67,6 +100,19 @@ export function updatePomodoroTodo(
   const index = list.findIndex((item) => item.id === id);
   if (index < 0 || list[index].text === trimmed) return list;
   return list.map((item) => (item.id === id ? { ...item, text: trimmed } : item));
+}
+
+export function setPomodoroTodoLabels(
+  list: PomodoroTodo[],
+  id: string,
+  labelIds: readonly string[],
+): PomodoroTodo[] {
+  const index = list.findIndex((item) => item.id === id);
+  if (index < 0) return list;
+  const nextIds = sanitizeLabelIds(labelIds);
+  const current = list[index].labelIds ?? [];
+  if (sameLabelIds(current, nextIds)) return list;
+  return list.map((item) => (item.id === id ? { ...item, labelIds: nextIds } : item));
 }
 
 export function togglePomodoroTodo(

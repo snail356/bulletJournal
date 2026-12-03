@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
+import { useTaskStore } from '@/stores/taskStore'
+import type { Label } from '@/types'
 import { moveItemById, useReorderDrag } from '@/composables/useReorderDrag'
 import {
   clampMinutes,
@@ -32,6 +34,7 @@ import {
   POMODORO_TODO_TEXT_MAX,
   removePomodoroTodo,
   sanitizeTodos,
+  setPomodoroTodoLabels,
   togglePomodoroTodo,
   updatePomodoroTodo,
   type PomodoroTodo,
@@ -157,11 +160,46 @@ function persist() {
   saveToStorage(POMODORO_STATE_KEY, snapshot())
 }
 
+const taskStore = useTaskStore()
 const todos = ref<PomodoroTodo[]>([])
 const todoDraft = ref('')
+const todoDraftLabelIds = ref<string[]>([])
 const editingTodoId = ref<string | null>(null)
 const editingTodoText = ref('')
+const editingTodoLabelIds = ref<string[]>([])
+const labelMenuOpen = ref(false)
+const labelMenuStyle = ref({ top: '0px', left: '0px', maxHeight: '180px' })
 const todosFull = computed(() => todos.value.length >= POMODORO_TODO_LIMIT)
+
+function knownLabelIds(ids: readonly string[]) {
+  const known = new Set(taskStore.labels.map((label) => label.id))
+  return ids.filter((id) => known.has(id))
+}
+
+function toggleLabelId(list: readonly string[], id: string) {
+  const next = [...list]
+  const index = next.indexOf(id)
+  if (index >= 0) next.splice(index, 1)
+  else next.push(id)
+  return next
+}
+
+function labelsOf(item: PomodoroTodo): Label[] {
+  return (item.labelIds ?? [])
+    .map((id) => taskStore.labels.find((label) => label.id === id))
+    .filter((label): label is Label => Boolean(label))
+}
+
+const editingLabels = computed(() =>
+  editingTodoLabelIds.value
+    .map((id) => taskStore.labels.find((label) => label.id === id))
+    .filter((label): label is Label => Boolean(label)),
+)
+
+const editingLabelText = computed(() => {
+  if (!editingLabels.value.length) return '標籤'
+  return editingLabels.value.map((label) => label.name).join('、')
+})
 
 function persistTodos() {
   saveToStorage(POMODORO_TODOS_KEY, todos.value)
@@ -174,10 +212,58 @@ function createTodoId() {
   return `todo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+function toggleDraftLabel(id: string) {
+  todoDraftLabelIds.value = toggleLabelId(todoDraftLabelIds.value, id)
+}
+
+function toggleEditingLabel(id: string) {
+  editingTodoLabelIds.value = toggleLabelId(editingTodoLabelIds.value, id)
+}
+
+function placeLabelMenu(trigger: HTMLElement) {
+  const rect = trigger.getBoundingClientRect()
+  const gap = 4
+  const menuMax = 180
+  const spaceBelow = window.innerHeight - rect.bottom - gap
+  const spaceAbove = rect.top - gap
+  const openUp = spaceBelow < 120 && spaceAbove > spaceBelow
+  const maxHeight = Math.max(80, Math.min(menuMax, openUp ? spaceAbove : spaceBelow))
+  const left = Math.min(Math.max(8, rect.left), window.innerWidth - 168)
+  labelMenuStyle.value = {
+    top: openUp ? `${rect.top - gap - maxHeight}px` : `${rect.bottom + gap}px`,
+    left: `${left}px`,
+    maxHeight: `${maxHeight}px`,
+  }
+}
+
+function toggleLabelMenu(event: MouseEvent) {
+  const trigger = event.currentTarget as HTMLElement
+  if (labelMenuOpen.value) {
+    labelMenuOpen.value = false
+    return
+  }
+  placeLabelMenu(trigger)
+  labelMenuOpen.value = true
+}
+
+function onEditEscape() {
+  if (labelMenuOpen.value) {
+    labelMenuOpen.value = false
+    return
+  }
+  cancelEditTodo()
+}
+
 function submitTodo() {
-  const next = addPomodoroTodo(todos.value, todoDraft.value, createTodoId())
+  const next = addPomodoroTodo(
+    todos.value,
+    todoDraft.value,
+    createTodoId(),
+    knownLabelIds(todoDraftLabelIds.value),
+  )
   if (next === todos.value) return
   todoDraft.value = ''
+  todoDraftLabelIds.value = []
   todos.value = next
   persistTodos()
 }
@@ -198,22 +284,35 @@ function removeTodo(id: string) {
 }
 
 function startEditTodo(item: PomodoroTodo) {
+  labelMenuOpen.value = false
   editingTodoId.value = item.id
   editingTodoText.value = item.text
+  editingTodoLabelIds.value = knownLabelIds(item.labelIds ?? [])
   void nextTick(() => {
     document.getElementById(`pomodoro-todo-${item.id}`)?.focus()
   })
 }
 
 function cancelEditTodo() {
+  labelMenuOpen.value = false
   editingTodoId.value = null
   editingTodoText.value = ''
+  editingTodoLabelIds.value = []
 }
 
 function commitEditTodo() {
   const id = editingTodoId.value
   if (!id) return
-  const next = updatePomodoroTodo(todos.value, id, editingTodoText.value)
+  if (!editingTodoText.value.trim()) {
+    cancelEditTodo()
+    return
+  }
+  const withText = updatePomodoroTodo(todos.value, id, editingTodoText.value)
+  const next = setPomodoroTodoLabels(
+    withText,
+    id,
+    knownLabelIds(editingTodoLabelIds.value),
+  )
   cancelEditTodo()
   if (next === todos.value) return
   todos.value = next
@@ -890,27 +989,81 @@ onUnmounted(() => {
                 />
               </label>
               <span class="todo-index">{{ index + 1 }}.</span>
-              <input
-                v-if="editingTodoId === item.id"
-                :id="`pomodoro-todo-${item.id}`"
-                v-model="editingTodoText"
-                class="todo-edit"
-                type="text"
-                :maxlength="POMODORO_TODO_TEXT_MAX"
-                :aria-label="`編輯第 ${index + 1} 項`"
-                @keydown.enter.prevent="commitEditTodo"
-                @keydown.escape.prevent="cancelEditTodo"
-                @blur="commitEditTodo"
-              />
-              <button
-                v-else
-                type="button"
-                class="todo-text"
-                :class="{ 'is-done': item.done }"
-                @click="startEditTodo(item)"
-              >
-                {{ item.text }}
-              </button>
+              <div class="todo-body">
+                <div
+                  v-if="editingTodoId === item.id && taskStore.labels.length"
+                  class="todo-label-menu"
+                  @mousedown.prevent
+                >
+                  <button
+                    type="button"
+                    class="todo-label-trigger"
+                    :class="{ 'is-on': editingLabels.length }"
+                    :style="editingLabels.length ? { '--lc': editingLabels[0].color } : undefined"
+                    :aria-expanded="labelMenuOpen"
+                    aria-haspopup="listbox"
+                    aria-label="選擇標籤"
+                    @click="toggleLabelMenu"
+                  >
+                    <span class="todo-label-trigger-text">{{ editingLabelText }}</span>
+                    <AppIcon name="chevron-down" size="xs" class="todo-label-chevron" :class="{ 'is-open': labelMenuOpen }" />
+                  </button>
+                  <div
+                    v-if="labelMenuOpen"
+                    class="todo-label-options"
+                    role="listbox"
+                    aria-multiselectable="true"
+                    :style="labelMenuStyle"
+                  >
+                    <button
+                      v-for="label in taskStore.labels"
+                      :key="label.id"
+                      type="button"
+                      class="todo-label-option"
+                      role="option"
+                      :class="{ 'is-on': editingTodoLabelIds.includes(label.id) }"
+                      :style="{ '--lc': label.color }"
+                      :aria-selected="editingTodoLabelIds.includes(label.id)"
+                      @click="toggleEditingLabel(label.id)"
+                    >
+                      <span class="todo-label-dot" />
+                      {{ label.name }}
+                    </button>
+                  </div>
+                </div>
+                <div v-else-if="labelsOf(item).length" class="todo-labels">
+                  <span
+                    v-for="label in labelsOf(item)"
+                    :key="label.id"
+                    class="todo-label is-on"
+                    :style="{ '--lc': label.color }"
+                  >
+                    {{ label.name }}
+                  </span>
+                </div>
+                <input
+                  v-if="editingTodoId === item.id"
+                  :id="`pomodoro-todo-${item.id}`"
+                  v-model="editingTodoText"
+                  class="todo-edit"
+                  type="text"
+                  :maxlength="POMODORO_TODO_TEXT_MAX"
+                  :aria-label="`編輯第 ${index + 1} 項`"
+                  @mousedown="labelMenuOpen = false"
+                  @keydown.enter.prevent="commitEditTodo"
+                  @keydown.escape.prevent="onEditEscape"
+                  @blur="commitEditTodo"
+                />
+                <button
+                  v-else
+                  type="button"
+                  class="todo-text"
+                  :class="{ 'is-done': item.done }"
+                  @click="startEditTodo(item)"
+                >
+                  {{ item.text }}
+                </button>
+              </div>
               <button
                 type="button"
                 class="todo-delete"
@@ -923,6 +1076,26 @@ onUnmounted(() => {
           </ul>
           <p v-else class="todo-note">還沒有待辦</p>
           <form class="todo-form" @submit.prevent="submitTodo">
+            <div
+              v-if="taskStore.labels.length"
+              class="todo-labels"
+              role="group"
+              aria-label="新待辦標籤"
+            >
+              <button
+                v-for="label in taskStore.labels"
+                :key="label.id"
+                type="button"
+                class="todo-label"
+                :class="{ 'is-on': todoDraftLabelIds.includes(label.id) }"
+                :style="{ '--lc': label.color }"
+                :disabled="todosFull"
+                :aria-pressed="todoDraftLabelIds.includes(label.id)"
+                @click="toggleDraftLabel(label.id)"
+              >
+                {{ label.name }}
+              </button>
+            </div>
             <input
               v-model="todoDraft"
               class="todo-input"
@@ -1427,10 +1600,9 @@ onUnmounted(() => {
 
 .todos {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid #e4ebe4;
@@ -1446,10 +1618,10 @@ onUnmounted(() => {
 
 .todo-list {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 4px;
-  min-height: 0;
+  max-height: 280px;
   margin: 8px 0 0;
   padding: 0;
   overflow: auto;
@@ -1518,9 +1690,18 @@ onUnmounted(() => {
   accent-color: #2f9e4f;
 }
 
-.todo-text {
+.todo-body {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.todo-text {
+  flex: 1;
+  min-width: 4em;
   padding: 0;
   color: inherit;
   font: inherit;
@@ -1547,8 +1728,8 @@ onUnmounted(() => {
 
 .todo-edit {
   flex: 1;
-  width: 0;
-  min-width: 0;
+  width: auto;
+  min-width: 4em;
   padding: 0;
   border: none;
   border-radius: 0;
@@ -1559,6 +1740,117 @@ onUnmounted(() => {
   line-height: 1.4;
 }
 
+.todo-label-menu {
+  position: relative;
+  flex: none;
+  max-width: 46%;
+}
+
+.todo-label-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--lc, #b7c4bb);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lc, #66756c);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+
+  &.is-on {
+    background: var(--lc);
+    color: #fff;
+  }
+}
+
+.todo-label-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-label-chevron {
+  flex: none;
+  transition: transform 0.15s;
+
+  &.is-open {
+    transform: rotate(180deg);
+  }
+}
+
+.todo-label-options {
+  position: fixed;
+  z-index: 80;
+  min-width: 148px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid #d5e4d6;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 24px rgba(40, 30, 10, 0.16);
+}
+
+.todo-label-option {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--lc);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+
+  &.is-on {
+    background: color-mix(in srgb, var(--lc) 16%, #fff);
+    font-weight: 700;
+  }
+}
+
+.todo-label-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lc);
+}
+
+.todo-labels {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.todo-label {
+  padding: 1px 8px;
+  border: 1px solid var(--lc);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lc);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+
+  &.is-on {
+    background: var(--lc);
+    color: #fff;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+}
+
+.todo-item.is-done .todo-label {
+  opacity: 0.55;
+}
+
 .todo-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1566,6 +1858,10 @@ onUnmounted(() => {
   width: 100%;
   min-width: 0;
   margin-top: 8px;
+
+  .todo-labels {
+    grid-column: 1 / -1;
+  }
 }
 
 .todo-input {
