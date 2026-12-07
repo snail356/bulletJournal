@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ContentFormat } from '@/types'
 import CodeSnippet from './CodeSnippet.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import AppIcon from './AppIcon.vue'
 import { resolveContentType } from '@/utils/detectContentType'
+import { resizeTextarea } from '@/utils/resizeTextarea'
 import {
   clipboardHasHtmlMarkup,
   getClipboardMarkdown,
@@ -42,6 +43,9 @@ const editingFormatted = ref(false)
 const editingText = ref(false)
 const draft = ref(props.content)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
+let resizeObserver: ResizeObserver | null = null
+let observedEl: HTMLTextAreaElement | null = null
+let observedWidth = -1
 
 const isCode = computed(() => props.contentType === 'code')
 const isMarkdown = computed(() => props.contentType === 'markdown')
@@ -89,10 +93,37 @@ watch(
   async () => {
     if (!showEditor.value) return
     await nextTick()
-    if (textareaRef.value) autoResize(textareaRef.value)
+    const el = textareaRef.value
+    if (!el) return
+    autoResize(el)
+    ensureObserved(el)
   },
   { flush: 'post' },
 )
+
+function ensureObserved(el: HTMLTextAreaElement) {
+  if (observedEl === el) return
+  observeTextarea(el)
+}
+
+function observeTextarea(el: HTMLTextAreaElement) {
+  resizeObserver?.disconnect()
+  observedEl = el
+  observedWidth = -1
+  resizeObserver = null
+  if (typeof ResizeObserver === 'undefined') return
+
+  resizeObserver = new ResizeObserver(() => {
+    const node = textareaRef.value
+    if (!node) return
+    const width = node.clientWidth
+    if (width === observedWidth) return
+    observedWidth = width
+    if (width === 0) return
+    autoResize(node)
+  })
+  resizeObserver.observe(el)
+}
 
 watch(
   () => props.autofocus,
@@ -105,12 +136,18 @@ watch(
 onMounted(() => {
   if (showEditor.value && textareaRef.value) {
     autoResize(textareaRef.value)
+    ensureObserved(textareaRef.value)
   }
 })
 
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  observedEl = null
+})
+
 function autoResize(el: HTMLTextAreaElement) {
-  el.style.height = 'auto'
-  el.style.height = `${el.scrollHeight}px`
+  resizeTextarea(el)
 }
 
 function onInput(e: Event) {
@@ -356,7 +393,7 @@ defineExpose({ startEditing })
   display: block;
   width: 100%;
   box-sizing: border-box;
-  min-height: 0;
+  min-height: calc(1.55em + 18px);
   padding: 8px 10px;
   border: 1px solid $border;
   border-radius: $radius-sm;
@@ -447,6 +484,7 @@ defineExpose({ startEditing })
     padding: 6px 8px;
     font-size: 12px;
     line-height: 1.5;
+    min-height: calc(1.5em + 14px);
     background: transparent;
     border-color: transparent;
 
@@ -478,6 +516,7 @@ defineExpose({ startEditing })
 }
 
 .borderless .content-textarea {
+  min-height: 1.55em;
   padding: 0;
   border: none;
   border-radius: 0;
@@ -492,6 +531,7 @@ defineExpose({ startEditing })
   }
 
   &.is-code {
+    min-height: calc(1.55em + 18px);
     padding: 8px 10px;
     border-radius: $radius-sm;
     background: $code-bg;
