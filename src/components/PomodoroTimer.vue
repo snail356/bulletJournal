@@ -122,15 +122,15 @@ const activePresetId = computed(
 const wedgeBackground = computed(() => {
   const deg = sweepDeg.value
   if (deg <= 0) return 'transparent'
-  if (deg >= 359.9) return '#2f9e4f'
-  return `conic-gradient(from 0deg, #2f9e4f 0deg ${deg}deg, transparent ${deg}deg)`
+  if (deg >= 359.9) return 'var(--primary)'
+  return `conic-gradient(from 0deg, var(--primary) 0deg ${deg}deg, transparent ${deg}deg)`
 })
 const statusText = computed(() => {
   if (phase.value === 'running') return '計時中，收合後仍會繼續'
   if (phase.value === 'paused') return '已暫停'
   if (phase.value === 'done' && ringing.value) return '時間到，鬧鐘會一直響到你關閉'
   if (phase.value === 'done') return '時間到'
-  return '拖曳鐘面，或點右上角橘色鍵開始'
+  return '拖曳鐘面，或點右上角開始'
 })
 const fabLabel = computed(() => {
   if (ringing.value && !open.value) return '番茄鐘時間到，鬧鐘響著'
@@ -1128,6 +1128,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/variables' as *;
+
 .anchor {
   position: fixed;
   z-index: 40;
@@ -1145,7 +1147,7 @@ onUnmounted(() => {
   padding: 0;
   overflow: visible;
   border-radius: 50%;
-  box-shadow: 0 8px 18px rgba(90, 30, 30, 0.16);
+  box-shadow: $shadow-lg;
 }
 
 .silence {
@@ -1156,13 +1158,14 @@ onUnmounted(() => {
   transform: translateX(-50%);
   padding: 6px 12px;
   border-radius: 999px;
-  background: #c2410c;
-  color: #fff;
+  background: $warning-bg;
+  color: $warning-text;
+  border: 1px solid $warning-border;
   font-size: 13px;
   font-weight: 750;
   line-height: 1.2;
   white-space: nowrap;
-  box-shadow: 0 8px 18px rgba(194, 65, 12, 0.4);
+  box-shadow: $shadow;
 }
 
 .silence-panel {
@@ -1171,11 +1174,12 @@ onUnmounted(() => {
   margin-top: 10px;
   padding: 8px 12px;
   border-radius: 999px;
-  background: #c2410c;
-  color: #fff;
+  background: $warning-bg;
+  color: $warning-text;
+  border: 1px solid $warning-border;
   font-size: 14px;
   font-weight: 750;
-  box-shadow: 0 6px 14px rgba(194, 65, 12, 0.28);
+  box-shadow: $shadow;
 }
 
 .fab-svg {
@@ -1185,7 +1189,7 @@ onUnmounted(() => {
 }
 
 .fab-disc {
-  fill: #fffdfb;
+  fill: $surface;
 }
 
 .ring-track,
@@ -1195,22 +1199,22 @@ onUnmounted(() => {
 }
 
 .ring-track {
-  stroke: #e4e4e4;
+  stroke: $border-strong;
 }
 
 .ring-prog {
-  stroke: #e23b32;
+  stroke: $primary;
   stroke-linecap: round;
   transform: rotate(-90deg);
   transform-origin: 40px 40px;
 }
 
 .fab.is-paused .ring-prog {
-  stroke: #ef8d86;
+  stroke: color-mix(in srgb, $primary 45%, $text-muted);
 }
 
 .alarm {
-  fill: #e23b32;
+  fill: $primary;
 }
 
 .alarm.pulse {
@@ -1218,8 +1222,19 @@ onUnmounted(() => {
   animation: alarm-pulse 1.1s ease-in-out infinite;
 }
 
+.fab.is-done {
+  .ring-prog {
+    stroke: $warning-text;
+  }
+
+  .alarm,
+  .fab-readout {
+    fill: $warning-text;
+  }
+}
+
 .fab-readout {
-  fill: #e23b32;
+  fill: $primary;
   font-size: 16px;
   font-weight: 800;
   letter-spacing: -0.04em;
@@ -1237,11 +1252,10 @@ onUnmounted(() => {
   overflow: hidden;
   padding: 16px 16px 12px;
   border-radius: 28px;
-  background: #f6f3ec;
-  color: #243028;
-  box-shadow:
-    0 18px 50px rgba(40, 30, 10, 0.18),
-    0 2px 8px rgba(40, 30, 10, 0.08);
+  background: $surface;
+  color: $text;
+  border: 1px solid $border;
+  box-shadow: $shadow-lg;
   transform-origin: right bottom;
 }
 
@@ -1267,7 +1281,7 @@ onUnmounted(() => {
     content: '';
     position: absolute;
     border-radius: 2px;
-    background: rgba(47, 158, 79, 0.35);
+    background: #{with-alpha($primary, 0.35)};
     opacity: 0;
   }
 
@@ -1352,8 +1366,8 @@ onUnmounted(() => {
     width: 8px;
     height: 8px;
     background: transparent;
-    border-top: 2px solid rgba(47, 158, 79, 0.55);
-    border-left: 2px solid rgba(47, 158, 79, 0.55);
+    border-top: 2px solid #{with-alpha($primary, 0.55)};
+    border-left: 2px solid #{with-alpha($primary, 0.55)};
     border-radius: 6px 0 0 0;
     opacity: 1;
   }
@@ -1365,10 +1379,9 @@ onUnmounted(() => {
   margin-inline: auto;
   aspect-ratio: 1;
   border-radius: 18%;
-  background: linear-gradient(180deg, #fcfbf8 0%, #f3efe6 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 14px 28px rgba(70, 52, 24, 0.12);
+  background: $bg;
+  border: 1px solid $border;
+  box-shadow: $shadow;
   container-type: inline-size;
 }
 
@@ -1376,7 +1389,7 @@ onUnmounted(() => {
   position: absolute;
   top: 6.5%;
   left: 8%;
-  color: #2f9e4f;
+  color: $primary;
   font-weight: 800;
   font-size: clamp(12px, 5.2cqw, 15px);
   letter-spacing: -0.04em;
@@ -1393,10 +1406,8 @@ onUnmounted(() => {
   min-height: 16px;
   padding: 0;
   border-radius: 999px;
-  background: linear-gradient(#ffc15a, #f39a1f);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.7),
-    0 1px 2px rgba(0, 0, 0, 0.18);
+  background: $primary;
+  box-shadow: $shadow;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1429,10 +1440,8 @@ onUnmounted(() => {
   left: 10%;
   top: 16%;
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 42%, #ffffff 0%, #fbfbfb 72%, #f2f2f2 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.04),
-    0 1px 2px rgba(0, 0, 0, 0.04);
+  background: $surface;
+  box-shadow: inset 0 0 0 1px $border;
   touch-action: none;
   user-select: none;
   cursor: grab;
@@ -1456,7 +1465,7 @@ onUnmounted(() => {
 .todo-grip:focus-visible,
 .silence:focus-visible,
 .silence-panel:focus-visible {
-  outline: 2px solid #2f9e4f;
+  outline: 2px solid $primary;
   outline-offset: 2px;
 }
 
@@ -1486,19 +1495,19 @@ onUnmounted(() => {
 }
 
 .tick-long {
-  stroke: #b7bcc2;
+  stroke: $border-strong;
   stroke-width: 1.6;
   stroke-linecap: round;
 }
 
 .tick-short {
-  stroke: #d7dbdf;
+  stroke: $border;
   stroke-width: 1;
   stroke-linecap: round;
 }
 
 .marks text {
-  fill: #8e949c;
+  fill: $text-muted;
   font-size: 8px;
   font-weight: 650;
   text-anchor: middle;
@@ -1513,7 +1522,7 @@ onUnmounted(() => {
   width: 36%;
   margin: 0;
   text-align: left;
-  color: #2c6b45;
+  color: $text-muted;
   font-size: 4.3cqw;
   font-weight: 650;
   line-height: 1.25;
@@ -1531,10 +1540,13 @@ onUnmounted(() => {
   transform: translate(-50%, -50%);
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(circle at 40% 35%, #ffe7b0 0%, #f0c56a 58%, #e3b45a 100%);
-  box-shadow:
-    -8px 10px 14px rgba(70, 55, 20, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  background: radial-gradient(
+    circle at 40% 35%,
+    color-mix(in srgb, $primary 55%, white) 0%,
+    $primary 62%,
+    $primary-dark 100%
+  );
+  box-shadow: $shadow;
 }
 
 .readout {
@@ -1544,12 +1556,12 @@ onUnmounted(() => {
   font-weight: 750;
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
-  color: #1f6b34;
+  color: $primary;
   line-height: 1.1;
 }
 
 .readout.is-done {
-  color: #c2410c;
+  color: $warning-text;
 }
 
 .status {
@@ -1557,7 +1569,7 @@ onUnmounted(() => {
   text-align: center;
   font-size: 12px;
   line-height: 1.5;
-  color: #66756c;
+  color: $text-muted;
 }
 
 .presets {
@@ -1571,16 +1583,16 @@ onUnmounted(() => {
   min-width: 0;
   padding: 6px 4px;
   border-radius: 999px;
-  border: 1px solid #d5e4d6;
-  background: #fff;
-  color: #246b38;
+  border: 1px solid $border;
+  background: $surface;
+  color: $text;
   font-size: 12px;
   font-weight: 650;
 }
 
 .preset.is-active {
-  background: #2f9e4f;
-  border-color: #2f9e4f;
+  background: $primary;
+  border-color: $primary;
   color: #fff;
 }
 
@@ -1594,7 +1606,7 @@ onUnmounted(() => {
   width: 100%;
   margin-top: 6px;
   padding: 4px 0 0;
-  color: #7b847e;
+  color: $text-muted;
   font-size: 12px;
 }
 
@@ -1605,7 +1617,7 @@ onUnmounted(() => {
   min-width: 0;
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px solid #e4ebe4;
+  border-top: 1px solid $border;
 }
 
 .todos-title {
@@ -1613,7 +1625,7 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: #3d5346;
+  color: $text;
 }
 
 .todo-list {
@@ -1638,7 +1650,7 @@ onUnmounted(() => {
 }
 
 .todo-item.is-drag-over {
-  box-shadow: inset 0 -2px 0 #2f9e4f;
+  box-shadow: inset 0 -2px 0 $primary;
 }
 
 .todo-grip {
@@ -1648,7 +1660,7 @@ onUnmounted(() => {
   justify-content: center;
   width: 22px;
   height: 22px;
-  color: #8a948e;
+  color: $text-muted;
   line-height: 1;
   cursor: grab;
   user-select: none;
@@ -1663,7 +1675,7 @@ onUnmounted(() => {
   flex: none;
   align-items: flex-start;
   min-width: 0;
-  color: #243028;
+  color: $text;
   font-size: 13px;
   line-height: 1.4;
 }
@@ -1671,7 +1683,7 @@ onUnmounted(() => {
 .todo-index {
   flex: none;
   min-width: 1.4em;
-  color: #3d5346;
+  color: $text;
   font-size: 13px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1679,7 +1691,7 @@ onUnmounted(() => {
 }
 
 .todo-item.is-done .todo-index {
-  color: #8a948e;
+  color: $text-muted;
 }
 
 .todo-check input {
@@ -1687,7 +1699,7 @@ onUnmounted(() => {
   width: 15px;
   height: 15px;
   margin: 2px 0 0;
-  accent-color: #2f9e4f;
+  accent-color: $primary;
 }
 
 .todo-body {
@@ -1713,7 +1725,7 @@ onUnmounted(() => {
 }
 
 .todo-text.is-done {
-  color: #8a948e;
+  color: $text-muted;
   text-decoration: line-through;
 }
 
@@ -1721,7 +1733,7 @@ onUnmounted(() => {
   flex: none;
   width: 22px;
   height: 22px;
-  color: #8a948e;
+  color: $text-muted;
   font-size: 16px;
   line-height: 1;
 }
@@ -1734,7 +1746,7 @@ onUnmounted(() => {
   border: none;
   border-radius: 0;
   background: transparent;
-  color: #243028;
+  color: $text;
   font: inherit;
   font-size: 13px;
   line-height: 1.4;
@@ -1752,10 +1764,10 @@ onUnmounted(() => {
   gap: 2px;
   max-width: 100%;
   padding: 1px 8px;
-  border: 1px solid var(--lc, #b7c4bb);
+  border: 1px solid var(--lc, #{$border-strong});
   border-radius: 999px;
   background: transparent;
-  color: var(--lc, #66756c);
+  color: var(--lc, #{$text-muted});
   font-size: 11px;
   font-weight: 600;
   line-height: 1.45;
@@ -1787,10 +1799,10 @@ onUnmounted(() => {
   min-width: 148px;
   overflow: auto;
   padding: 4px;
-  border: 1px solid #d5e4d6;
+  border: 1px solid $border;
   border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 10px 24px rgba(40, 30, 10, 0.16);
+  background: $surface;
+  box-shadow: $shadow-lg;
 }
 
 .todo-label-option {
@@ -1806,7 +1818,7 @@ onUnmounted(() => {
   text-align: left;
 
   &.is-on {
-    background: color-mix(in srgb, var(--lc) 16%, #fff);
+    background: color-mix(in srgb, var(--lc) 16%, #{$surface});
     font-weight: 700;
   }
 }
@@ -1868,22 +1880,23 @@ onUnmounted(() => {
   width: 100%;
   min-width: 0;
   padding: 7px 10px;
-  border: 1px solid #d5e4d6;
+  border: 1px solid $border;
   border-radius: 999px;
-  background: #fff;
-  color: #243028;
+  background: $bg;
+  color: $text;
   font-size: 13px;
 }
 
 .todo-input:disabled {
-  background: #f3f4f2;
+  background: $bg;
+  color: $text-muted;
 }
 
 .todo-add {
   flex: none;
   padding: 7px 12px;
   border-radius: 999px;
-  background: #2f9e4f;
+  background: $primary;
   color: #fff;
   font-size: 12px;
   font-weight: 700;
@@ -1896,7 +1909,7 @@ onUnmounted(() => {
 
 .todo-note {
   margin: 6px 0 0;
-  color: #66756c;
+  color: $text-muted;
   font-size: 12px;
   line-height: 1.4;
 }
@@ -1906,11 +1919,11 @@ onUnmounted(() => {
   text-align: center;
   font-size: 12px;
   line-height: 1.45;
-  color: #66756c;
+  color: $text-muted;
 }
 
 .hint.is-warn {
-  color: #b45309;
+  color: $warning-text;
 }
 
 .panel-pop-enter-active {
